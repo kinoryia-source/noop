@@ -1,0 +1,54 @@
+name: Kais iOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [kais]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kais-ios
+  cancel-in-progress: true
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate Xcode project
+        run: xcodegen generate
+      - name: Build NOOPiOS (unsigned, Release)
+        run: >-
+          set -o pipefail &&
+          xcodebuild -scheme NOOPiOS -configuration Release -destination 'generic/platform=iOS'
+          -derivedDataPath build/dd
+          CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""
+          build 2>&1 | tee build.log | grep -E "error:|warning: unre|BUILD (SUCCEEDED|FAILED)" || true;
+          grep -q "BUILD SUCCEEDED" build.log
+      - name: Show compile errors
+        if: failure()
+        run: grep -E "error:" build.log | sort -u | head -200 || true
+      - name: Package .ipa
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APP=$(find build/dd/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -type d | head -1)
+          test -n "$APP" || { echo ".app not found"; exit 1; }
+          rm -rf "$APP/Watch"
+          Tools/prepare-ios-sideload-app.sh "$APP"
+          rm -rf Payload && mkdir Payload && cp -R "$APP" Payload/
+          zip -qr "NOOP-kais.ipa" Payload
+          gh release delete kais-latest --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes || true
+          gh release create kais-latest "NOOP-kais.ipa" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "NOOP Kais (${GITHUB_SHA:0:7})" --notes "Version perso de Kais. A installer avec Sideloadly."
+      - name: Keep build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
