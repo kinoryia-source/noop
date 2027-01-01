@@ -409,6 +409,20 @@ enum KaisFormat {
         return f.string(from: date)
     }
 
+    /// "aujourd'hui", "hier" or "le 24 déc." for a YYYY-MM-DD key.
+    static func since(_ key: String) -> String {
+        let today = Repository.localDayKey(Date())
+        let yesterday = Repository.localDayKey(Date().addingTimeInterval(-86_400))
+        if key == today { return "aujourd'hui" }
+        if key == yesterday { return "hier" }
+        return "le " + dayLabel(key, format: "d MMM")
+    }
+
+    /// True when a day key is today or yesterday.
+    static func isRecent(_ key: String) -> Bool {
+        key >= Repository.localDayKey(Date().addingTimeInterval(-86_400))
+    }
+
     static func relative(_ date: Date?) -> String {
         guard let date else { return "jamais" }
         let s = Date().timeIntervalSince(date)

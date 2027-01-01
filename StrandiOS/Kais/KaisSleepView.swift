@@ -64,7 +64,7 @@ struct KaisSleepView: View {
 
     private func load() async {
         await series.load(repo)
-        nights = KaisData.nights(await repo.allSleepSessions(days: 60))
+        nights = KaisData.nights(await repo.allSleepSessions(days: 400))
         await loadHr()
     }
 
@@ -245,13 +245,18 @@ struct KaisSleepView: View {
             return KaisData.value(repo.days, k, { $0.totalSleepMin }).map { $0 / 60 }
         }
         let need = Double(needMin) / 60
-        let debt = vals.compactMap { $0 }.map { max(0, need - $0) }.reduce(0, +)
+        let known = vals.compactMap { $0 }
+        let debt: Double? = known.isEmpty ? nil : known.map { max(0, need - $0) }.reduce(0, +)
         return KaisCard("Dette de sommeil", info: KaisInfo(
             text: "Tes heures de sommeil sur 14 nuits, comparées à ton besoin (la ligne pointillée). La dette additionne ce qui manque chaque nuit. Règle ton besoin avec − et +.",
             reliability: 6), accessory: {
-            Text("\(KaisFormat.num(debt, 1)) h")
-                .font(KaisFont.number(15)).foregroundStyle(debt > 5 ? KaisColor.coral : KaisColor.text)
+            Text(debt.map { "\(KaisFormat.num($0, 1)) h" } ?? "—")
+                .font(KaisFont.number(15)).foregroundStyle((debt ?? 0) > 5 ? KaisColor.coral : KaisColor.text)
         }) {
+            if known.isEmpty {
+                Text("Aucune nuit ces 14 derniers jours.")
+                    .font(KaisFont.small).foregroundStyle(KaisColor.text3)
+            }
             KaisBarChart(values: vals, labels: keys.enumerated().map { i, k in i % 2 == 1 ? "" : KaisFormat.dayLabel(k, format: "d") },
                          maxValue: max(10, (vals.compactMap { $0 }.max() ?? 0) + 1),
                          reference: need, referenceLabel: "besoin \(KaisFormat.hm(minutes: Double(needMin)))",
