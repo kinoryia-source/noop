@@ -2,22 +2,29 @@ name: Kais iOS build
 
 on:
   workflow_dispatch:
-  push:
-    branches: [kais, kais-ui]
+    inputs:
+      runner:
+        description: "macOS runner image"
+        default: "macos-26"
 
 permissions:
   contents: write
 
 concurrency:
-  group: kais-ios-${{ github.ref_name }}
+  group: kais-ios-${{ github.ref_name }}-${{ inputs.runner }}
   cancel-in-progress: true
 
 jobs:
   ios:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - name: Select newest Xcode 26
+        run: |
+          X=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          if [ -n "$X" ]; then sudo xcode-select -s "$X"; fi
+          xcodebuild -version
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate Xcode project
