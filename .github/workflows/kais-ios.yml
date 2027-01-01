@@ -17,7 +17,7 @@ concurrency:
 jobs:
   ios:
     runs-on: ${{ inputs.runner || 'macos-26' }}
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - name: Select newest Xcode 26
