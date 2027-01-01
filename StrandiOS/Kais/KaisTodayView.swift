@@ -86,25 +86,17 @@ struct KaisTodayView: View {
     // MARK: - Header battery
 
     private var batteryRow: some View {
-        HStack(spacing: 8) {
+        HStack {
             Spacer()
-            HStack(spacing: 7) {
-                KaisBandIcon()
-                    .frame(width: 15, height: 26)
-                Text(live.batteryPct.map { "\(Int($0.rounded())) %" } ?? "—")
-                    .font(KaisFont.number(14))
-                    .foregroundStyle(KaisColor.text)
-                Circle()
-                    .fill(KaisColor.battery(live.batteryPct))
-                    .frame(width: 7, height: 7)
-                    .shadow(color: KaisColor.battery(live.batteryPct).opacity(0.8), radius: 4)
-                if live.charging == true {
-                    Image(systemName: "bolt.fill").font(.system(size: 10)).foregroundStyle(KaisColor.amber)
-                }
+            Button {
+                ble.syncNow()
+                Task { await repo.refresh() }
+            } label: {
+                KaisSyncPill(batteryPct: live.batteryPct, charging: live.charging == true,
+                             connected: live.connected, syncing: live.backfilling,
+                             chunks: live.syncChunksThisSession)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(Capsule().fill(Color.white.opacity(0.06)))
+            .buttonStyle(.plain)
         }
         .padding(.top, -50)
     }
@@ -112,9 +104,12 @@ struct KaisTodayView: View {
     // MARK: - Rings
 
     private var ringsCard: some View {
-        let rec = series.latest(.recovery, days: days)?.value
+        let recL = series.latest(.recovery, days: days)
+        let slpL = series.latest(.sleepPerf, days: days)
+        let rec = recL?.value
         let eff = series.value(.strain, days: days, key: todayKey)
-        let slp = series.latest(.sleepPerf, days: days)?.value
+        let slp = slpL?.value
+        let staleKeys = [recL?.day, slpL?.day].compactMap { $0 }.filter { !KaisFormat.isRecent($0) }
         return KaisCard(nil, info: KaisInfo(
             text: "Récupération : ton état de forme du jour (0–100 %). Effort : la charge cardio de ta journée (0–21). Sommeil : ce que tu as dormi par rapport à ton besoin. Calculés par NOOP sur le bracelet, sans abonnement.",
             reliability: 6,
@@ -128,6 +123,12 @@ struct KaisTodayView: View {
                     .frame(maxWidth: .infinity)
                 KaisRing(fraction: slp.map { $0 / 100 }, value: KaisFormat.num(slp), unit: "%",
                          label: "Sommeil", color: KaisColor.lavender, size: 98, delay: 0.24)
+                    .frame(maxWidth: .infinity)
+            }
+            if let oldest = staleKeys.min() {
+                Text("Pas de nuit récente : dernières valeurs connues (\(KaisFormat.since(oldest))).")
+                    .font(KaisFont.tiny)
+                    .foregroundStyle(KaisColor.amber)
                     .frame(maxWidth: .infinity)
             }
         }
@@ -193,14 +194,16 @@ struct KaisTodayView: View {
 
     private var daySummary: String {
         var parts: [String] = []
-        if let rec = series.latest(.recovery, days: days)?.value {
+        if let recL = series.latest(.recovery, days: days), !KaisFormat.isRecent(recL.day) {
+            parts.append("Pas encore de récupération pour aujourd'hui (dernière connue : \(KaisFormat.num(recL.value)) %, \(KaisFormat.since(recL.day))). Garde le bracelet cette nuit et ouvre l'appli au réveil.")
+        } else if let rec = series.latest(.recovery, days: days)?.value {
             if rec >= 67 { parts.append("Récupération haute (\(KaisFormat.num(rec)) %) : ton corps est prêt, c'est un bon jour pour pousser.") }
             else if rec >= 34 { parts.append("Récupération moyenne (\(KaisFormat.num(rec)) %) : entraîne-toi normalement, sans forcer.") }
             else { parts.append("Récupération basse (\(KaisFormat.num(rec)) %) : privilégie le repos et une séance légère.") }
         } else {
             parts.append("Pas encore de récupération pour aujourd'hui : ouvre l'appli au réveil et laisse la synchro finir.")
         }
-        if let n = nights.last, n.day >= KaisData.lastDayKeys(2).first ?? "" {
+        if let n = nights.last, KaisFormat.isRecent(n.day) {
             let asleep = n.asleepMinutes > 0 ? n.asleepMinutes : (KaisData.value(days, n.day) { $0.totalSleepMin } ?? 0)
             if asleep > 0 { parts.append("Tu as dormi \(KaisFormat.hm(minutes: asleep)).") }
         }
@@ -251,13 +254,15 @@ struct KaisTodayView: View {
     }
 
     private func vitalTile(_ m: KaisMetric) -> some View {
-        let latest = KaisData.latest(days, maxAgeDays: 2) { m.value($0) }
+        let latest = KaisData.latest(days) { m.value($0) }
         let base = KaisData.baseline(days, beforeDay: latest?.day) { m.value($0) }
         var note: String? = nil
-        if let v = latest?.value, let b = base, m != .skinTemp {
+        if let l = latest, !KaisFormat.isRecent(l.day) {
+            note = "mesure du \(KaisFormat.dayLabel(l.day, format: "d MMM"))"
+        } else if let v = latest?.value, let b = base, m != .skinTemp {
             note = "moy. \(m.format(b)) (\(KaisFormat.signed(v - b, m.digits)))"
         } else if latest == nil {
-            note = "pas de mesure récente"
+            note = "aucune mesure"
         }
         return KaisTile(label: m.name, value: m.format(latest?.value), unit: m == .skinTemp ? "°C" : m.unit,
                         note: note, color: latest == nil ? KaisColor.text3 : KaisColor.text)
@@ -267,12 +272,11 @@ struct KaisTodayView: View {
 
     private var nightCard: some View {
         let n = nights.last
-        let fresh = n.map { $0.day >= (KaisData.lastDayKeys(2).first ?? "") } ?? false
-        return KaisCard("Ta nuit", info: KaisInfo(
+        return KaisCard(n.map { KaisFormat.isRecent($0.day) ? "Ta nuit" : "Dernière nuit · \(KaisFormat.since($0.day))" } ?? "Ta nuit", info: KaisInfo(
             text: "Heure de coucher, de réveil et le temps passé dans chaque phase. Les phases sont estimées par NOOP à partir du cœur et des mouvements.",
             reliability: 5,
             reliabilityNote: "Sur le 5.0 le découpage des phases est encore approximatif : fie-toi surtout à la durée.")) {
-            if let n, fresh {
+            if let n {
                 HStack {
                     KaisTile(label: "Coucher", value: KaisFormat.clock(n.inBed))
                     KaisTile(label: "Réveil", value: KaisFormat.clock(n.wake))
@@ -292,7 +296,7 @@ struct KaisTodayView: View {
                 }
                 .buttonStyle(.plain)
             } else {
-                Text("Aucune nuit détectée récemment. Garde le bracelet la nuit et ouvre NOOP le matin pour qu'il récupère l'historique.")
+                Text("Aucune nuit enregistrée. Garde le bracelet la nuit et ouvre NOOP le matin pour qu'il récupère l'historique.")
                     .font(KaisFont.small)
                     .foregroundStyle(KaisColor.text3)
                     .fixedSize(horizontal: false, vertical: true)
@@ -402,10 +406,13 @@ struct KaisTodayView: View {
         case .weight:
             v = nil; note = "à saisir dans Apple Santé"
         case .recovery, .strain, .sleepPerf:
-            v = series.latest(m, days: days)?.value; note = "fiabilité \(m.reliability)/10"
+            let l = series.latest(m, days: days)
+            v = l?.value
+            note = l.map { KaisFormat.isRecent($0.day) ? "fiabilité \(m.reliability)/10" : "du \(KaisFormat.dayLabel($0.day, format: "d MMM"))" } ?? "fiabilité \(m.reliability)/10"
         default:
-            v = KaisData.latest(days, maxAgeDays: m == .steps || m == .calories ? 0 : 2) { m.value($0) }?.value
-            note = "fiabilité \(m.reliability)/10"
+            let l = KaisData.latest(days, maxAgeDays: m == .steps || m == .calories ? 0 : 3650) { m.value($0) }
+            v = l?.value
+            note = l.map { KaisFormat.isRecent($0.day) ? "fiabilité \(m.reliability)/10" : "du \(KaisFormat.dayLabel($0.day, format: "d MMM"))" } ?? "fiabilité \(m.reliability)/10"
         }
         return KaisTile(label: m.name, value: m.format(v), unit: m == .sleepTime ? nil : m.unit, note: note,
                         color: v == nil ? KaisColor.text3 : m.color)
@@ -557,6 +564,89 @@ enum KaisChartMetric: String, CaseIterable, Identifiable {
     }
     var name: String { self == .hr ? "BPM" : (metric?.short ?? "") }
     var color: Color { self == .hr ? KaisColor.coral : (metric?.color ?? KaisColor.green) }
+}
+
+/// Battery pill that turns into a sync indicator while NOOP downloads the strap's history, then
+/// confirms "À jour" when it is done. Tap = sync now.
+struct KaisSyncPill: View {
+    let batteryPct: Double?
+    let charging: Bool
+    let connected: Bool
+    let syncing: Bool
+    let chunks: Int
+
+    @State private var spin = false
+    @State private var justFinished = false
+
+    var body: some View {
+        HStack(spacing: 7) {
+            ZStack {
+                Circle().stroke(Color.white.opacity(0.12), lineWidth: 2.2)
+                if syncing {
+                    Circle()
+                        .trim(from: 0, to: 0.28)
+                        .stroke(KaisColor.teal, style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        .rotationEffect(.degrees(spin ? 360 : 0))
+                        .animation(.linear(duration: 0.9).repeatForever(autoreverses: false), value: spin)
+                } else {
+                    Circle()
+                        .trim(from: 0, to: max(0.02, min(1, (batteryPct ?? 0) / 100)))
+                        .stroke(KaisColor.battery(batteryPct), style: StrokeStyle(lineWidth: 2.4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                }
+                KaisBandIcon().frame(width: 9, height: 15)
+            }
+            .frame(width: 28, height: 28)
+
+            if syncing {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Synchro…")
+                        .font(KaisFont.label)
+                        .foregroundStyle(KaisColor.teal)
+                    Text(chunks > 0 ? "\(chunks) bloc\(chunks > 1 ? "s" : "") reçu\(chunks > 1 ? "s" : "")" : "connexion")
+                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(KaisColor.text3)
+                }
+            } else if justFinished {
+                HStack(spacing: 4) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 12))
+                    Text("À jour").font(KaisFont.label)
+                }
+                .foregroundStyle(KaisColor.green)
+            } else {
+                Text(connected ? (batteryPct.map { "\(Int($0.rounded())) %" } ?? "—") : "Hors ligne")
+                    .font(KaisFont.number(14))
+                    .foregroundStyle(connected ? KaisColor.text : KaisColor.text3)
+                Circle()
+                    .fill(connected ? KaisColor.battery(batteryPct) : KaisColor.coral)
+                    .frame(width: 7, height: 7)
+                    .shadow(color: KaisColor.battery(batteryPct).opacity(0.8), radius: 4)
+                if charging {
+                    Image(systemName: "bolt.fill").font(.system(size: 10)).foregroundStyle(KaisColor.amber)
+                }
+            }
+        }
+        .padding(.leading, 6)
+        .padding(.trailing, 12)
+        .padding(.vertical, 5)
+        .background(Capsule().fill(Color.white.opacity(0.06)))
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: syncing)
+        .animation(.spring(response: 0.35, dampingFraction: 0.85), value: justFinished)
+        .onAppear { if syncing { spin = true } }
+        .onChange(of: syncing) { was, now in
+            if now {
+                spin = true
+                justFinished = false
+            } else {
+                spin = false
+                if was {
+                    justFinished = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { justFinished = false }
+                }
+            }
+        }
+        .accessibilityLabel(Text(syncing ? "Synchronisation en cours" : "Batterie du bracelet, toucher pour synchroniser"))
+    }
 }
 
 /// Stage proportions of one night as a single rounded bar with a legend.

@@ -110,7 +110,7 @@ enum KaisData {
     }
 
     /// Latest non-nil value of a metric from the daily rows, if it is at most `maxAgeDays` old.
-    static func latest(_ days: [DailyMetric], maxAgeDays: Int = 2,
+    static func latest(_ days: [DailyMetric], maxAgeDays: Int = 3650,
                        _ pick: (DailyMetric) -> Double?) -> (value: Double, day: String)? {
         let cutoff = Repository.localDayKey(Date().addingTimeInterval(-Double(maxAgeDays) * 86_400))
         for d in days.reversed() {
@@ -359,12 +359,32 @@ final class KaisSeriesCache: ObservableObject {
         }
     }
 
-    /// Latest value no older than `maxAgeDays`.
-    func latest(_ metric: KaisMetric, days: [DailyMetric], maxAgeDays: Int = 1) -> (value: Double, day: String)? {
-        for key in KaisData.lastDayKeys(maxAgeDays + 1).reversed() {
-            if let v = value(metric, days: days, key: key) { return (v, key) }
+    /// Latest value no older than `maxAgeDays` (default: any age).
+    func latest(_ metric: KaisMetric, days: [DailyMetric], maxAgeDays: Int = 3650) -> (value: Double, day: String)? {
+        let cutoff = Repository.localDayKey(Date().addingTimeInterval(-Double(maxAgeDays) * 86_400))
+        let today = Repository.localDayKey(Date())
+        var best: (value: Double, day: String)?
+        let map: [String: Double]?
+        switch metric {
+        case .recovery: map = recovery
+        case .strain: map = strain
+        case .sleepPerf: map = sleepPerf
+        default: map = nil
         }
-        return nil
+        if let map {
+            for (k, v) in map where k >= cutoff && k <= today {
+                if best == nil || k > best!.day { best = (v, k) }
+            }
+        }
+        if metric != .sleepPerf {
+            for d in days.reversed() where d.day >= cutoff && d.day <= today {
+                if let v = metric.value(d), v.isFinite {
+                    if best == nil || d.day > best!.day { best = (v, d.day) }
+                    break
+                }
+            }
+        }
+        return best
     }
 }
 #endif
