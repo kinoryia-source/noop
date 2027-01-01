@@ -76,7 +76,7 @@ struct KaisTodayView: View {
     private func loadChartHr() async {
         guard chartMetric == .hr else { return }
         let now = Date()
-        let span: TimeInterval = [86_400, 7 * 86_400, 30 * 86_400][chartRange]
+        let span: TimeInterval = [86_400.0, 7 * 86_400.0, 30 * 86_400.0][chartRange]
         let from = chartRange == 0 ? Calendar.current.startOfDay(for: now) : now.addingTimeInterval(-span)
         let bucket = [300, 3600, 4 * 3600][chartRange]
         chartHr = await repo.hrBuckets(from: Int(from.timeIntervalSince1970),
