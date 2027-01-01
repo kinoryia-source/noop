@@ -3,13 +3,13 @@ name: Kais iOS build
 on:
   workflow_dispatch:
   push:
-    branches: [kais]
+    branches: [kais, kais-ui]
 
 permissions:
   contents: write
 
 concurrency:
-  group: kais-ios
+  group: kais-ios-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
